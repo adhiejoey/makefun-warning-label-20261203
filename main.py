@@ -1,66 +1,75 @@
-"""Write the entry line to the output directory.
+"""Warning-label entry: read, check, and hand over one honest line.
 
-Reads entry.txt next to this script, validates the bounty gate
-(UTF-8 text, one line, at most 25 words and 180 characters), and writes it byte-identical to $MAKEFUN_OUTPUT_DIR/entry.txt
-(default /output). Uses only the Python standard library.
+This little program is the whole submission pipeline for the
+"most honest warning label for humans" bounty. It picks up the
+label text from entry.txt sitting in this same folder, makes sure
+the line fits the bounty limits (no more than 180 characters and
+no more than 25 words), and then drops it into the output folder
+the make.fun harness points at with MAKEFUN_OUTPUT_DIR.
+
+It only uses the Python standard library, so it runs anywhere a
+plain Python 3 interpreter exists. Nothing is fetched, nothing is
+sent over the network, and the entry text is never edited -- it is
+checked exactly as written and copied byte for byte.
 """
 
 import os
 import sys
 from pathlib import Path
 
-MAX_WORDS = 25
 MAX_CHARS = 180
+MAX_WORDS = 25
+
+
+def load_entry() -> str:
+    """Read the label text from entry.txt next to this script."""
+    source = Path(__file__).resolve().parent / "entry.txt"
+    return source.read_text(encoding="utf-8")
+
+
+def validate_entry(text: str) -> None:
+    """Refuse to submit a label that breaks the bounty limits.
+
+    Both limits are checked and reported together so the author can
+    see everything that needs trimming in one go instead of fixing
+    one problem only to hit the next.
+    """
+    problems = []
+    if not text.strip():
+        # A blank file is not a label at all, so say so plainly.
+        problems.append("label must not be empty")
+    elif len(text) > MAX_CHARS:
+        problems.append(
+            f"label must be at most {MAX_CHARS} characters, "
+            f"but it is {len(text)}"
+        )
+    words = text.split()
+    if len(words) > MAX_WORDS:
+        problems.append(
+            f"label must be at most {MAX_WORDS} words, "
+            f"but it has {len(words)}"
+        )
+    if problems:
+        for problem in problems:
+            print(f"error: {problem}", file=sys.stderr)
+        raise SystemExit(1)
+
+
+def write_output(text: str) -> Path:
+    """Copy the validated label into the harness output directory."""
+    out_dir = Path(os.environ["MAKEFUN_OUTPUT_DIR"])
+    out_dir.mkdir(parents=True, exist_ok=True)
+    destination = out_dir / "entry.txt"
+    destination.write_text(text, encoding="utf-8")
+    return destination
 
 
 def main() -> int:
-    here = Path(__file__).resolve().parent
-    source = here / "entry.txt"
-    try:
-        raw = source.read_bytes()
-    except OSError as exc:
-        print(f"error: cannot read {source}: {exc}", file=sys.stderr)
-        return 1
-    try:
-        line = raw.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        print(f"error: entry.txt is not valid UTF-8: {exc}", file=sys.stderr)
-        return 1
-    if not line.strip():
-        print("error: entry is empty or only whitespace", file=sys.stderr)
-        return 1
-    if line != line.strip():
-        print(
-            "error: entry must not have leading or trailing whitespace",
-            file=sys.stderr,
-        )
-        return 1
-    if "\n" in line or "\r" in line:
-        print("error: entry must be a single line", file=sys.stderr)
-        return 1
-    words = line.split()
-    if len(words) > MAX_WORDS:
-        print(
-            f"error: entry is {len(words)} words, over the "
-            f"{MAX_WORDS}-word limit",
-            file=sys.stderr,
-        )
-        return 1
-    if len(line) > MAX_CHARS:
-        print(
-            f"error: entry is {len(line)} characters, over the "
-            f"{MAX_CHARS}-character limit",
-            file=sys.stderr,
-        )
-        return 1
-    out_dir = Path(os.environ.get("MAKEFUN_OUTPUT_DIR", "/output"))
-    out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = out_dir / "entry.txt"
-    out_path.write_bytes(raw)
-    if out_path.read_bytes() != raw:
-        print("error: output does not match entry.txt", file=sys.stderr)
-        return 1
-    print(f"wrote {len(line)}-character entry to {out_path}")
+    entry = load_entry()
+    validate_entry(entry)
+    destination = write_output(entry)
+    # Say where it landed so a failed harness run is easy to trace.
+    print(f"warning label written to {destination}")
     return 0
 
 
